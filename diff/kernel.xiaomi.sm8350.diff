@@ -1,0 +1,11 @@
+diff --git a/arch/arm64/configs/vendor/lisa_QGKI.config b/arch/arm64/configs/vendor/lisa_QGKI.config
+index 23e6bd13daf2..705b570cf907 100644
+--- a/arch/arm64/configs/vendor/lisa_QGKI.config
++++ b/arch/arm64/configs/vendor/lisa_QGKI.config
+@@ -26,3 +26,6 @@ CONFIG_TOUCHSCREEN_XIAOMI_TOUCHFEATURE=m
+ 
+ # WiFi
+ CONFIG_CNSS_QCA6750=y
++
++# Crypto
++CONFIG_CRYPTO_CHACHA20POLY1305=y

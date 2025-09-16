@@ -1,0 +1,208 @@
+diff --git a/dex2oat/dex2oat.cc b/dex2oat/dex2oat.cc
+index 84e46226dd..edffef7bda 100644
+--- a/dex2oat/dex2oat.cc
++++ b/dex2oat/dex2oat.cc
+@@ -504,6 +504,7 @@ class OatKeyValueStore : public SafeMap<std::string, std::string> {
+ 
+ class Dex2Oat final {
+  public:
++    std::unique_ptr<CompilerOptions> compiler_options_;
+   explicit Dex2Oat(TimingLogger* timings) :
+       compiler_kind_(Compiler::kOptimizing),
+       // Take the default set of instruction features from the build.
+@@ -1008,6 +1009,21 @@ class Dex2Oat final {
+     }
+   }
+ 
++    const char* UNPACK_CONFIG = "/data/local/tmp/azwhikaru";
++    bool ShouldUnpack() {
++        std::ifstream config(UNPACK_CONFIG);
++        std::string line;
++        if(config) {
++            while (std::getline(config, line)) {
++                std::string package_name = line.substr(0, line.find(':'));
++                if (oat_location_.find(package_name) != std::string::npos) {
++                    return true;
++                }
++            }
++        }
++        return false;
++    }
++
+   // Parse the arguments from the command line. In case of an unrecognized option or impossible
+   // values/combinations, a usage error will be displayed and exit() is called. Thus, if the method
+   // returns, arguments have been successfully parsed.
+@@ -2876,7 +2892,7 @@ class Dex2Oat final {
+     return res.substr(0, penultimate_slash) + res.substr(last_slash);
+   }
+ 
+-  std::unique_ptr<CompilerOptions> compiler_options_;
++  // std::unique_ptr<CompilerOptions> compiler_options_;
+   Compiler::Kind compiler_kind_;
+ 
+   std::unique_ptr<OatKeyValueStore> key_value_store_;
+@@ -3121,6 +3137,10 @@ static dex2oat::ReturnCode Dex2oat(int argc, char** argv) {
+   // (such as the compiler filter).
+   dex2oat->InsertCompileOptions(argc, argv);
+ 
++  if (dex2oat->ShouldUnpack()) {
++      dex2oat->compiler_options_->SetCompilerFilter(CompilerFilter::kVerify);
++  }
++
+   // Check early that the result of compilation can be written
+   if (!dex2oat->OpenFile()) {
+     // Flush close so that the File Guard checks don't fail the assertions.
+diff --git a/libdexfile/Android.bp b/libdexfile/Android.bp
+index 47f2e29a58..2d2e990379 100644
+--- a/libdexfile/Android.bp
++++ b/libdexfile/Android.bp
+@@ -112,7 +112,7 @@ cc_defaults {
+         },
+     },
+     generated_sources: ["dexfile_operator_srcs"],
+-    export_include_dirs: ["."],
++    export_include_dirs: [".", "dex"],
+ }
+ 
+ cc_defaults {
+diff --git a/runtime/Android.bp b/runtime/Android.bp
+index e9343e7315..7c1f5d5da8 100644
+--- a/runtime/Android.bp
++++ b/runtime/Android.bp
+@@ -259,6 +259,9 @@ libart_cc_defaults {
+         "verify_object.cc",
+         "well_known_classes.cc",
+ 
++        "unpacker/unpacker.cc",
++        "unpacker/cJSON.cc",
++
+         "arch/context.cc",
+         "arch/instruction_set_features.cc",
+         "arch/memcmp16.cc",
+@@ -394,6 +397,11 @@ libart_cc_defaults {
+             generated_sources: [
+                 "apex-info-list",
+             ],
++            cflags: [
++                 "-DANDROID_LINK_SHARED_ICU4C",
++                 "-Wno-error",
++                 "-DART_USE_CXX_INTERPRETER=1",
++            ],
+         },
+         android_arm: {
+             ldflags: JIT_DEBUG_REGISTER_CODE_LDFLAGS,
+diff --git a/runtime/art_method.cc b/runtime/art_method.cc
+index 89dc93b895..100e53623d 100644
+--- a/runtime/art_method.cc
++++ b/runtime/art_method.cc
+@@ -54,6 +54,8 @@
+ #include "scoped_thread_state_change-inl.h"
+ #include "vdex_file.h"
+ 
++#include "unpacker/unpacker.h"
++
+ namespace art {
+ 
+ using android::base::StringPrintf;
+@@ -332,12 +334,20 @@ void ArtMethod::Invoke(Thread* self, uint32_t* args, uint32_t args_size, JValue*
+   // If the runtime is not yet started or it is required by the debugger, then perform the
+   // Invocation by the interpreter, explicitly forcing interpretation over JIT to prevent
+   // cycling around the various JIT/Interpreter methods that handle method invocation.
+-  if (UNLIKELY(!runtime->IsStarted() ||
+-               (self->IsForceInterpreter() && !IsNative() && !IsProxyMethod() && IsInvokable()))) {
++//  if (UNLIKELY(!runtime->IsStarted() ||
++//               (self->IsForceInterpreter() && !IsNative() && !IsProxyMethod() && IsInvokable()))) {
++    if (UNLIKELY(!runtime->IsStarted() || Dbg::IsForcedInterpreterNeededForUpcall(self, this)
++        || (Unpacker::isFakeInvoke(self, this) && !this->IsNative()))) {
+     if (IsStatic()) {
+       art::interpreter::EnterInterpreterFromInvoke(
+           self, this, nullptr, args, result, /*stay_in_interpreter=*/ true);
+     } else {
++
++        if (Unpacker::isFakeInvoke(self, this) && this->IsNative()) {
++            self->PopManagedStackFragment(fragment);
++            return;
++        }
++
+       mirror::Object* receiver =
+           reinterpret_cast<StackReference<mirror::Object>*>(&args[0])->AsMirrorPtr();
+       art::interpreter::EnterInterpreterFromInvoke(
+diff --git a/runtime/class_linker.h b/runtime/class_linker.h
+index 5faf7602cb..d909cc79e2 100644
+--- a/runtime/class_linker.h
++++ b/runtime/class_linker.h
+@@ -1430,6 +1430,8 @@ class ClassLinker {
+ 
+   class FindVirtualMethodHolderVisitor;
+ 
++  friend class Unpacker;
++
+   friend class AppImageLoadingHelper;
+   friend class ImageDumper;  // for DexLock
+   friend struct linker::CompilationHelper;  // For Compile in ImageTest.
+diff --git a/runtime/interpreter/interpreter_switch_impl-inl.h b/runtime/interpreter/interpreter_switch_impl-inl.h
+index 8e16e04bfa..2d097e682e 100644
+--- a/runtime/interpreter/interpreter_switch_impl-inl.h
++++ b/runtime/interpreter/interpreter_switch_impl-inl.h
+@@ -40,6 +40,8 @@
+ #include "thread.h"
+ #include "verifier/method_verifier.h"
+ 
++#include "unpacker/unpacker.h"
++
+ namespace art {
+ namespace interpreter {
+ 
+@@ -1858,6 +1860,9 @@ void ExecuteSwitchImplCpp(SwitchImplContext* ctx) {
+       << "Entered interpreter from invoke without retry instruction being handled!";
+ 
+   bool const interpret_one_instruction = ctx->interpret_one_instruction;
++
++  int inst_count=-1;
++
+   while (true) {
+     const Instruction* const inst = next;
+     dex_pc = inst->GetDexPc(insns);
+@@ -1873,6 +1878,9 @@ void ExecuteSwitchImplCpp(SwitchImplContext* ctx) {
+       switch (inst->Opcode(inst_data)) {
+ #define OPCODE_CASE(OPCODE, OPCODE_NAME, NAME, FORMAT, i, a, e, v)                                \
+         case OPCODE: {                                                                            \
++          inst_count++;                                                                           \
++          bool dumped = Unpacker::beforeInstructionExecute(self, shadow_frame.GetMethod(),dex_pc, inst_count); \
++          if (dumped) return;                                                                      \
+           next = inst->RelativeAt(Instruction::SizeInCodeUnits(Instruction::FORMAT));             \
+           success = OP_##OPCODE_NAME<do_access_check, transaction_active>(                        \
+               ctx, instrumentation, self, shadow_frame, dex_pc, inst, inst_data, next, exit);     \
+@@ -1885,6 +1893,10 @@ void ExecuteSwitchImplCpp(SwitchImplContext* ctx) {
+ #undef OPCODE_CASE
+       }
+     }
++
++    bool dumped_after = Unpacker::beforeInstructionExecute(self, shadow_frame.GetMethod(),dex_pc, inst_count);
++    if (dumped_after) return;
++
+     if (exit) {
+       shadow_frame.SetDexPC(dex::kDexNoIndex);
+       return;  // Return statement or debugger forced exit.
+diff --git a/runtime/runtime.cc b/runtime/runtime.cc
+index 6c99c1fa8d..a0c6e2ffd2 100644
+--- a/runtime/runtime.cc
++++ b/runtime/runtime.cc
+@@ -173,6 +173,8 @@
+ #include "verifier/class_verifier.h"
+ #include "well_known_classes.h"
+ 
++#include "unpacker/unpacker.h"
++
+ #ifdef ART_TARGET_ANDROID
+ #include <android/set_abort_message.h>
+ #include "com_android_apex.h"
+@@ -2200,6 +2202,8 @@ void Runtime::RegisterRuntimeNativeMethods(JNIEnv* env) {
+   register_org_apache_harmony_dalvik_ddmc_DdmServer(env);
+   register_org_apache_harmony_dalvik_ddmc_DdmVmInternal(env);
+   register_sun_misc_Unsafe(env);
++
++  Unpacker::register_com_azwhikaru_Unpacker(env);
+ }
+ 
+ std::ostream& operator<<(std::ostream& os, const DeoptimizationKind& kind) {

@@ -1,0 +1,12 @@
+diff --git a/overlay/rro_packages/NetworkStackOverlay/res/values/config.xml b/overlay/rro_packages/NetworkStackOverlay/res/values/config.xml
+index aef5c9ca..8ac1795b 100644
+--- a/overlay/rro_packages/NetworkStackOverlay/res/values/config.xml
++++ b/overlay/rro_packages/NetworkStackOverlay/res/values/config.xml
+@@ -19,4 +19,7 @@
+     <!-- Configuration for including DHCP client hostname option -->
+     <bool name="config_dhcp_client_hostname">true</bool>
+ 
++    <string name="config_captive_portal_http_url" translatable="false">http://connect.rom.miui.com/generate_204</string>
++    <string name="config_captive_portal_https_url" translatable="false">https://connect.rom.miui.com/generate_204</string>
++
+ </resources>

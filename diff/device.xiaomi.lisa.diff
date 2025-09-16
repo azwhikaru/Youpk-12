@@ -1,0 +1,37 @@
+diff --git a/BoardConfig.mk b/BoardConfig.mk
+index b598f26..d547b8a 100644
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -13,7 +13,9 @@ include device/xiaomi/sm8350-common/BoardConfigCommon.mk
+ TARGET_BOOTLOADER_BOARD_NAME := lisa
+ 
+ # Kernel
+-TARGET_KERNEL_CONFIG += vendor/lisa_QGKI.config
++TARGET_KERNEL_CONFIG += \
++    vendor/lisa_QGKI.config \
++    vendor/debugfs.config
+ 
+ # Kernel modules
+ BOOT_KERNEL_MODULES := \
+diff --git a/overlay/frameworks/base/core/res/res/values/config.xml b/overlay/frameworks/base/core/res/res/values/config.xml
+index 9442152..d03d9b5 100644
+--- a/overlay/frameworks/base/core/res/res/values/config.xml
++++ b/overlay/frameworks/base/core/res/res/values/config.xml
+@@ -343,4 +343,6 @@
+         <item>960</item>  <!-- sensorLocationY -->
+         <item>200</item>  <!-- sensorRadius -->
+     </array>
++
++    <string translatable="false" name="config_ntpServer">ntp.tencent.com</string>
+ </resources>
+diff --git a/overlay/frameworks/base/packages/SystemUI/res/values/dimens.xml b/overlay/frameworks/base/packages/SystemUI/res/values/dimens.xml
+index 9604184..eb387da 100644
+--- a/overlay/frameworks/base/packages/SystemUI/res/values/dimens.xml
++++ b/overlay/frameworks/base/packages/SystemUI/res/values/dimens.xml
+@@ -24,4 +24,6 @@
+     <!-- Location on the screen of the center of the physical power button. This is a reasonable
+     default that should be overridden by device-specific overlays. -->
+     <dimen name="physical_power_button_center_screen_location_y">1060px</dimen>
++
++    <dimen name="status_bar_padding_top">10dp</dimen>
+ </resources>
